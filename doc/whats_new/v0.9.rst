@@ -15,6 +15,19 @@ Version 0.9.0
 - |API| Deprecate :class:`skopt.searchcv.BayesSearchCV` parameter `iid=`.
     :pr:`988`
 
+:mod:`skopt.optimizer`
+----------------------
+- |Feature| Resumable optimization sessions:
+  :class:`skopt.optimizer.Optimizer` gained a candidate registry
+  (:class:`skopt.optimizer.Candidate`, ``ask_candidate``, ``tell_candidate``,
+  ``fail_candidate``) and full-session checkpointing through
+  :meth:`~skopt.optimizer.Optimizer.state_dict`,
+  :meth:`~skopt.optimizer.Optimizer.from_state_dict`,
+  :meth:`~skopt.optimizer.Optimizer.dump` and
+  :meth:`~skopt.optimizer.Optimizer.load`.  Pending candidates, the
+  observation order and the random state survive a process restart, and
+  checkpoint writes are atomic.
+
 :mod:`skopt.learning.gaussian_process.gpr`
 ------------------------------------------
 - |Fix| Fix :class:`skopt.learning.gaussian_process.gpr.GaussianProcessRegressor`

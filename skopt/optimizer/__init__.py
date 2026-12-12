@@ -1,4 +1,6 @@
 from .base import base_minimize
+from .candidate import Candidate
+from .candidate import CandidateStatus
 from .dummy import dummy_minimize
 from .forest import forest_minimize
 from .gbrt import gbrt_minimize
@@ -9,5 +11,5 @@ from .optimizer import Optimizer
 __all__ = [
     "base_minimize", "dummy_minimize",
     "forest_minimize", "gbrt_minimize", "gp_minimize",
-    "Optimizer"
+    "Optimizer", "Candidate", "CandidateStatus"
 ]

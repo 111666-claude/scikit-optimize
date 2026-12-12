@@ -157,6 +157,8 @@ details.
    :toctree: generated/
    :template: class.rst
 
+    optimizer.Candidate
+    optimizer.CandidateStatus
     optimizer.Optimizer
 
 .. autosummary::

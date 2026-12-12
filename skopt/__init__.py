@@ -51,6 +51,8 @@ else:
     from .optimizer import forest_minimize
     from .optimizer import gbrt_minimize
     from .optimizer import gp_minimize
+    from .optimizer import Candidate
+    from .optimizer import CandidateStatus
     from .optimizer import Optimizer
     from .searchcv import BayesSearchCV
     from .space import Space
@@ -72,6 +74,8 @@ else:
         "forest_minimize",
         "gbrt_minimize",
         "Optimizer",
+        "Candidate",
+        "CandidateStatus",
         "dump",
         "load",
         "expected_minimum",
