@@ -794,3 +794,181 @@ def test_normalize_bounds():
         check_limits(x[0][0], -999, 189000)
         y = space.transform(x)
         check_limits(y, 0., 1.)
+
+
+def _mixed_space():
+    return Space([
+        Real(0.0, 1.0),
+        Integer(0, 10),
+        Categorical(['a', 'b', 'c']),
+        Integer(2, 8, transform="normalize"),
+        Real(1e-3, 1e1, prior="log-uniform", transform="normalize"),
+        Categorical(['x', 'y', 'z'], transform="label"),
+        Categorical(['p', 'q'], transform="onehot"),
+        Categorical([1, 2, 3], transform="normalize"),
+    ])
+
+
+@pytest.mark.fast_test
+def test_mixed_space_round_trip():
+    # Every legal suggestion in a space mixing real, integer and
+    # categorical dimensions must transform and inverse transform back to
+    # exactly the suggested point and stay inside the search space.
+    space = _mixed_space()
+    points = space.rvs(n_samples=200, random_state=42)
+    restored = space.inverse_transform(space.transform(points))
+    assert restored == points
+    for point in restored:
+        assert point in space
+
+
+@pytest.mark.fast_test
+def test_integer_suggestions_never_out_of_bounds():
+    space = Space([Integer(0, 10, transform="normalize"),
+                   Integer(2, 8, transform="normalize")])
+    for seed in range(50):
+        point = space.rvs(random_state=seed)[0]
+        assert point in space
+    # warped values with float noise around the edges still map inside
+    warped = np.array([[-1e-9, -1e-9], [1. + 5e-9, 1. + 5e-9]])
+    for point in space.inverse_transform(warped):
+        assert point in space
+
+
+@pytest.mark.fast_test
+def test_categorical_suggestions_stay_in_space():
+    space = _mixed_space()
+    for seed in range(50):
+        point = space.rvs(random_state=seed)[0]
+        assert point in space
+        assert point[2] in ['a', 'b', 'c']
+        assert point[5] in ['x', 'y', 'z']
+
+
+@pytest.mark.fast_test
+def test_repeated_configuration_is_deterministic():
+    # Re-applying the same transformer configuration to equivalent spaces
+    # must not change any result.
+    def configured():
+        s = Space([Real(0., 1.), Integer(0, 5), Categorical(['a', 'b'])])
+        s.set_transformer("normalize")
+        s.set_transformer(["identity", "normalize", "label"])
+        return s
+
+    first, second = configured(), configured()
+    points = first.rvs(30, random_state=123)
+    assert (first.inverse_transform(first.transform(points)) ==
+            second.inverse_transform(second.transform(points)))
+
+
+@pytest.mark.fast_test
+def test_set_transformer_failure_is_atomic_dimension():
+    # A failed reconfiguration must leave the previous transformer fully
+    # intact instead of half-built.
+    categorical = Categorical(['a', 'b', 'c'], transform="label")
+    old_transformer = categorical.transformer
+    with pytest.raises(ValueError):
+        categorical.set_transformer("not a valid transform")
+    assert categorical.transform_ == "label"
+    assert categorical.transformer is old_transformer
+    assert_array_equal(
+        categorical.inverse_transform(
+            categorical.transform(['a', 'b', 'c'])),
+        ['a', 'b', 'c'])
+
+    integer = Integer(0, 9, transform="normalize")
+    old_transformer = integer.transformer
+    with pytest.raises(ValueError):
+        integer.set_transformer("not a valid transform")
+    assert integer.transform_ == "normalize"
+    assert integer.transformer is old_transformer
+    assert_array_equal(
+        integer.inverse_transform(integer.transform([0, 4, 9])),
+        np.array([0, 4, 9]))
+
+    real = Real(0., 1., transform="normalize")
+    old_transformer = real.transformer
+    with pytest.raises(ValueError):
+        real.set_transformer("not a valid transform")
+    assert real.transform_ == "normalize"
+    assert real.transformer is old_transformer
+
+
+@pytest.mark.fast_test
+def test_set_transformer_failure_is_atomic_space():
+    space = Space([Real(0., 1.), Integer(0, 5), Categorical(['a', 'b'])])
+    before = [(dim.transform_, type(dim.transformer).__name__)
+              for dim in space.dimensions]
+    with pytest.raises(ValueError):
+        space.set_transformer(["normalize", "bogus", "label"])
+    after = [(dim.transform_, type(dim.transformer).__name__)
+             for dim in space.dimensions]
+    assert before == after
+
+    # the rolled-back space still works from its clean previous state
+    points = space.rvs(10, random_state=4)
+    assert space.inverse_transform(space.transform(points)) == points
+
+    before = [(dim.transform_, type(dim.transformer).__name__)
+              for dim in space.dimensions]
+    with pytest.raises(ValueError):
+        space.set_transformer_by_type("bogus", Real)
+    assert [(dim.transform_, type(dim.transformer).__name__)
+            for dim in space.dimensions] == before
+
+
+@pytest.mark.fast_test
+def test_reconfiguring_one_dimension_keeps_others():
+    # Changing transformer or effective length of one dimension must not
+    # alter the values produced by the other dimensions.
+    space = Space([Real(0., 1.), Integer(0, 5),
+                   Categorical(['a', 'b', 'c']), Categorical(['u', 'v'])])
+    points = space.rvs(20, random_state=9)
+    before = [
+        space.dimensions[k].transform([p[k] for p in points])
+        for k in range(space.n_dims)]
+
+    space.set_transformer_by_type("label", Categorical)
+    for k, dim in enumerate(space.dimensions):
+        if not isinstance(dim, Categorical):
+            after = dim.transform([p[k] for p in points])
+            assert_array_almost_equal(
+                np.asarray(after, dtype=float),
+                np.asarray(before[k], dtype=float))
+
+    assert space.inverse_transform(space.transform(points)) == points
+
+
+@pytest.mark.fast_test
+def test_space_pickle_round_trip(tmp_path):
+    # Candidate history and numerical trajectory must survive a full
+    # serialization round trip instead of relying on process memory.
+    import pickle
+    space = _mixed_space()
+    points = space.rvs(20, random_state=2024)
+    restored = pickle.loads(pickle.dumps(space))
+    assert restored.get_transformer() == space.get_transformer()
+    assert restored.inverse_transform(restored.transform(points)) == points
+
+    # writing to and reading back from disk exercises persistence outside
+    # the running process
+    path = tmp_path / "space.pkl"
+    with open(str(path), "wb") as handle:
+        pickle.dump(space, handle)
+    with open(str(path), "rb") as handle:
+        reloaded = pickle.load(handle)
+    assert reloaded.inverse_transform(reloaded.transform(points)) == points
+
+
+@pytest.mark.fast_test
+def test_independent_spaces_do_not_share_state():
+    # A failure or activity in one search space must not affect another
+    # independent tuning task.
+    first = Space([Integer(0, 4, transform="normalize")])
+    second = Space([Integer(10, 14, transform="normalize")])
+    first.rvs(5, random_state=1)
+    with pytest.raises(ValueError):
+        first.set_transformer("bogus")
+    points = [[10], [12], [14]]
+    assert [p[0] for p in second.inverse_transform(
+        second.transform(points))] == [10, 12, 14]

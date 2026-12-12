@@ -154,6 +154,10 @@ class CategoricalEncoder(Transformer):
 
 class LabelEncoder(Transformer):
     """LabelEncoder that can handle categorical variables."""
+    # Tolerance applied when mapping warped floating point values back to
+    # integer category labels.
+    _eps = 1e-8
+
     def __init__(self, X=None):
         if X is not None:
             self.fit(X)
@@ -213,9 +217,19 @@ class LabelEncoder(Transformer):
             Xt = [Xt]
         else:
             Xt = np.asarray(Xt)
-        return [
-            self.inverse_mapping_[int(np.round(i))] for i in Xt
-        ]
+        n_classes = len(self.inverse_mapping_)
+        result = []
+        for i in Xt:
+            label = int(np.round(i))
+            # Warped values carry floating point noise; values within
+            # ``_eps`` of a valid label are snapped to the nearest category
+            # instead of raising a ``KeyError`` for an out-of-space label.
+            if label < 0 and i >= -self._eps:
+                label = 0
+            elif label >= n_classes and i <= n_classes - 1 + self._eps:
+                label = n_classes - 1
+            result.append(self.inverse_mapping_[label])
+        return result
 
 
 class Normalize(Transformer):
@@ -259,7 +273,7 @@ class Normalize(Transformer):
         if (self.high - self.low) == 0.:
             return X * 0.
         if self.is_int:
-            return (np.round(X).astype(np.int) - self.low) /\
+            return (np.round(X).astype(int) - self.low) /\
                    (self.high - self.low)
         else:
             return (X - self.low) / (self.high - self.low)
@@ -272,7 +286,12 @@ class Normalize(Transformer):
             raise ValueError("All values should be greater than 0.0")
         X_orig = X * (self.high - self.low) + self.low
         if self.is_int:
-            return np.round(X_orig).astype(np.int)
+            # Round to the nearest integer and clamp it to the declared
+            # bounds. Floating point noise in the warped space (e.g. a
+            # value of 1.0 + 1e-12 produced by an optimizer) must never
+            # produce an integer outside the search space.
+            return np.clip(np.round(X_orig),
+                           self.low, self.high).astype(int)
         return X_orig
 
 

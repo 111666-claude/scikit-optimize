@@ -290,38 +290,40 @@ class Real(Dimension):
            Can be 'normalize' or 'identity'
 
         """
-        self.transform_ = transform
-
-        if self.transform_ not in ["normalize", "identity"]:
+        if transform not in ["normalize", "identity"]:
             raise ValueError("transform should be 'normalize' or 'identity'"
-                             " got {}".format(self.transform_))
+                             " got {}".format(transform))
 
-        # XXX: The _rvs is for sampling in the transformed space.
-        # The rvs on Dimension calls inverse_transform on the points sampled
-        # using _rvs
-        if self.transform_ == "normalize":
+        # Build the new sampler and transformer on the side first and only
+        # swap them in once everything succeeded. A failed reconfiguration
+        # must never leave a half-built transformer behind.
+        if transform == "normalize":
             # set upper bound to next float after 1. to make the numbers
             # inclusive of upper edge
-            self._rvs = _uniform_inclusive(0., 1.)
+            rvs = _uniform_inclusive(0., 1.)
             if self.prior == "uniform":
-                self.transformer = Pipeline(
+                transformer = Pipeline(
                     [Identity(), Normalize(self.low, self.high)])
             else:
-                self.transformer = Pipeline(
+                transformer = Pipeline(
                     [LogN(self.base),
                      Normalize(np.log10(self.low) / self.log_base,
                                np.log10(self.high) / self.log_base)]
                 )
         else:
             if self.prior == "uniform":
-                self._rvs = _uniform_inclusive(self.low, self.high - self.low)
-                self.transformer = Identity()
+                rvs = _uniform_inclusive(self.low, self.high - self.low)
+                transformer = Identity()
             else:
-                self._rvs = _uniform_inclusive(
+                rvs = _uniform_inclusive(
                     np.log10(self.low) / self.log_base,
                     np.log10(self.high) / self.log_base -
                     np.log10(self.low) / self.log_base)
-                self.transformer = LogN(self.base)
+                transformer = LogN(self.base)
+
+        self.transform_ = transform
+        self._rvs = rvs
+        self.transformer = transformer
 
     def __eq__(self, other):
         return (type(self) is type(other) and
@@ -481,34 +483,38 @@ class Integer(Dimension):
            Can be 'normalize' or 'identity'
 
         """
-        self.transform_ = transform
-
         if transform not in ["normalize", "identity"]:
             raise ValueError("transform should be 'normalize' or 'identity'"
-                             " got {}".format(self.transform_))
+                             " got {}".format(transform))
 
-        if self.transform_ == "normalize":
-            self._rvs = _uniform_inclusive(0.0, 1.0)
+        # Build the new sampler and transformer on the side first and only
+        # swap them in once everything succeeded. A failed reconfiguration
+        # must never leave a half-built transformer behind.
+        if transform == "normalize":
+            rvs = _uniform_inclusive(0.0, 1.0)
             if self.prior == "uniform":
-                self.transformer = Pipeline(
+                transformer = Pipeline(
                     [Identity(), Normalize(self.low, self.high, is_int=True)])
             else:
-
-                self.transformer = Pipeline(
+                transformer = Pipeline(
                     [LogN(self.base),
                      Normalize(np.log10(self.low) / self.log_base,
                                np.log10(self.high) / self.log_base)]
                 )
         else:
             if self.prior == "uniform":
-                self._rvs = randint(self.low, self.high + 1)
-                self.transformer = Identity()
+                rvs = randint(self.low, self.high + 1)
+                transformer = Identity()
             else:
-                self._rvs = _uniform_inclusive(
+                rvs = _uniform_inclusive(
                     np.log10(self.low) / self.log_base,
                     np.log10(self.high) / self.log_base -
                     np.log10(self.low) / self.log_base)
-                self.transformer = LogN(self.base)
+                transformer = LogN(self.base)
+
+        self.transform_ = transform
+        self._rvs = rvs
+        self.transformer = transformer
 
     def __eq__(self, other):
         return (type(self) is type(other) and
@@ -629,34 +635,41 @@ class Categorical(Dimension):
            Can be 'normalize', 'onehot', 'string', 'label', or 'identity'
 
         """
-        self.transform_ = transform
         if transform not in ["identity", "onehot", "string", "normalize",
                              "label"]:
             raise ValueError("Expected transform to be 'identity', 'string',"
                              "'label' or 'onehot' got {}".format(transform))
+
+        # Build the new sampler and transformer on the side first and only
+        # swap them in once fitting succeeded. A failed reconfiguration must
+        # never leave a half-fitted transformer behind.
         if transform == "onehot":
-            self.transformer = CategoricalEncoder()
-            self.transformer.fit(self.categories)
+            transformer = CategoricalEncoder()
+            transformer.fit(self.categories)
         elif transform == "string":
-            self.transformer = StringEncoder()
-            self.transformer.fit(self.categories)
+            transformer = StringEncoder()
+            transformer.fit(self.categories)
         elif transform == "label":
-            self.transformer = LabelEncoder()
-            self.transformer.fit(self.categories)
+            transformer = LabelEncoder()
+            transformer.fit(self.categories)
         elif transform == "normalize":
-            self.transformer = Pipeline(
+            transformer = Pipeline(
                 [LabelEncoder(list(self.categories)),
                  Normalize(0, len(self.categories) - 1, is_int=True)])
         else:
-            self.transformer = Identity()
-            self.transformer.fit(self.categories)
+            transformer = Identity()
+            transformer.fit(self.categories)
         if transform == "normalize":
-            self._rvs = _uniform_inclusive(0.0, 1.0)
+            rvs = _uniform_inclusive(0.0, 1.0)
         else:
             # XXX check that sum(prior) == 1
-            self._rvs = rv_discrete(
+            rvs = rv_discrete(
                 values=(range(len(self.categories)), self.prior_)
             )
+
+        self.transform_ = transform
+        self.transformer = transformer
+        self._rvs = rvs
 
     def __eq__(self, other):
         return (type(self) is type(other) and
@@ -912,12 +925,25 @@ class Space(object):
            Otherwise, transform must be a list with strings with
            the same length as `dimensions`
         """
-        # Transform
-        for j in range(self.n_dims):
-            if isinstance(transform, list):
-                self.dimensions[j].set_transformer(transform[j])
-            else:
-                self.dimensions[j].set_transformer(transform)
+        # Reconfigure every dimension on the side first. If a single
+        # dimension fails, the previously working transformers are restored
+        # so the space is never left with a mixture of old and new
+        # transformers.
+        previous = [(dim.transform_, dim.transformer, dim._rvs)
+                    for dim in self.dimensions]
+        try:
+            for j in range(self.n_dims):
+                if isinstance(transform, list):
+                    self.dimensions[j].set_transformer(transform[j])
+                else:
+                    self.dimensions[j].set_transformer(transform)
+        except Exception:
+            for dim, (transform_, transformer, rvs) in zip(
+                    self.dimensions, previous):
+                dim.transform_ = transform_
+                dim.transformer = transformer
+                dim._rvs = rvs
+            raise
 
     def set_transformer_by_type(self, transform, dim_type):
         """Sets the transformer of `dim_type` objects to `transform`
@@ -930,10 +956,21 @@ class Space(object):
             Can be `skopt.space.Real`, `skopt.space.Integer` or
              `skopt.space.Categorical`
         """
-        # Transform
-        for j in range(self.n_dims):
-            if isinstance(self.dimensions[j], dim_type):
-                self.dimensions[j].set_transformer(transform)
+        # Only touch dimensions of the requested type and keep the change
+        # atomic: roll back every modified dimension if any of them fails.
+        targets = [dim for dim in self.dimensions
+                   if isinstance(dim, dim_type)]
+        previous = [(dim, dim.transform_, dim.transformer, dim._rvs)
+                    for dim in targets]
+        try:
+            for dim in targets:
+                dim.set_transformer(transform)
+        except Exception:
+            for dim, transform_, transformer, rvs in previous:
+                dim.transform_ = transform_
+                dim.transformer = transformer
+                dim._rvs = rvs
+            raise
 
     def get_transformer(self):
         """Returns all transformers as list"""
