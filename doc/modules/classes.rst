@@ -169,6 +169,30 @@ details.
     optimizer.gbrt_minimize
     optimizer.gp_minimize
 
+.. _session_ref:
+
+:mod:`skopt.session`: Identity-aware optimization sessions
+==========================================================
+
+.. automodule:: skopt.session
+   :no-members:
+   :no-inherited-members:
+
+.. currentmodule:: skopt
+
+.. autosummary::
+   :toctree: generated/
+   :template: class.rst
+
+    session.OptimizerSession
+    session.Candidate
+
+.. autosummary::
+   :toctree: generated/
+   :template: function.rst
+
+    session.load_session
+
 .. _plots_ref:
 
 :mod:`skopt.plots`: Plotting functions.

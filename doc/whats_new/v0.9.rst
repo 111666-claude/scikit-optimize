@@ -24,5 +24,13 @@ Version 0.9.0
 - |Fix| version check in
   :class:`skopt.learning.gaussian_process.gpr.GaussianProcessRegressor`
   for scikit-learn >= 1.0. :pr:`1063`
+- |Feature| :class:`skopt.session.OptimizerSession`, an identity-aware,
+  persistent wrapper around :class:`skopt.optimizer.optimizer.Optimizer`
+  for parallel workers that claim candidates and submit results out of
+  order. Each candidate keeps a unique id, contributes at most one
+  result, and failed or cancelled candidates stay auditable without
+  entering the completed history; sessions can be resumed from disk
+  with :func:`skopt.load_session` and reproduce the single-process
+  numerical trajectory regardless of submission order.
 - Minor documentation improvements.
 - Various small bugs and fixes.

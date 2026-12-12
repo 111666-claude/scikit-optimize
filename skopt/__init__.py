@@ -53,6 +53,15 @@ else:
     from .optimizer import gp_minimize
     from .optimizer import Optimizer
     from .searchcv import BayesSearchCV
+    from .session import CANCELLED
+    from .session import COMPLETED
+    from .session import FAILED
+    from .session import load_session
+    from .session import OptimizerSession
+    from .session import PENDING
+    from .session import SessionError
+    from .session import SessionStateError
+    from .session import UnknownCandidateError
     from .space import Space
     from .utils import dump
     from .utils import expected_minimum
@@ -72,6 +81,15 @@ else:
         "forest_minimize",
         "gbrt_minimize",
         "Optimizer",
+        "OptimizerSession",
+        "load_session",
+        "PENDING",
+        "COMPLETED",
+        "FAILED",
+        "CANCELLED",
+        "SessionError",
+        "SessionStateError",
+        "UnknownCandidateError",
         "dump",
         "load",
         "expected_minimum",
